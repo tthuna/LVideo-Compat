@@ -1,0 +1,7 @@
+# signing key, tool output and builds never leave this machine
+/android/.local/
+/android/build/
+/desktop/build/
+*.apk
+*.exe
+*.keystore

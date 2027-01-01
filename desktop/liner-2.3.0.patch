@@ -1,0 +1,686 @@
+diff --git a/.env.mod b/.env.mod
+new file mode 100644
+index 00000000..f7822288
+--- /dev/null
++++ b/.env.mod
+@@ -0,0 +1,4 @@
++LINER_CHANNEL=mod
++VITE_API_URL=https://api.tryliner.fun
++VITE_COVERS_PROXY_URL=https://covers.tryliner.fun
++VITE_SHARE_BASE_URL=https://liner.wtf
+diff --git a/docs/STORAGE.md b/docs/STORAGE.md
+index 0598913c..354f95b0 100644
+--- a/docs/STORAGE.md
++++ b/docs/STORAGE.md
+@@ -33,9 +33,9 @@ played tracks are evicted (`src/shared/storage/audioCache.ts`).
+ | ---------------------------------- | ---------------------------------------------- | ---------------------------------- |
+ | `auth/session.json`                | Liner session, encrypted with `safeStorage`    | `electron/auth-session-store.ts`   |
+ | `auth/youtube-session.json`        | YouTube account tokens, encrypted the same way | `electron/auth-session-ipc.ts`     |
+-| `local-tracks/library.json`        | Index of imported audio files                  | `electron/local-tracks/library.ts` |
+-| `local-tracks/audio/<hash>.<ext>`  | Copies of imported audio files                 | same                               |
+-| `local-tracks/covers/<hash>.<ext>` | Artwork taken from their tags                  | same                               |
++| `local-tracks/library.json`        | Index of imported media files                  | `electron/local-tracks/library.ts` |
++| `local-tracks/audio/<hash>.<ext>`  | Copies of imported media files                 | same                               |
++| `local-tracks/covers/<hash>.<ext>` | Artwork from tags, or a frame                  | same                               |
+ 
+ Imported files are copies, so the originals can be moved or deleted. They are served to
+ the renderer through the `liner-local://audio/<hash>` and `liner-local://cover/<hash>`
+@@ -58,6 +58,7 @@ Settings and small state, as zustand `persist` stores or plain keys.
+ | `liner_youtube_page_id`                                               | The brand channel picked for the YouTube account                                                         |
+ | `liner_search_history`                                                | Recent searches                                                                                          |
+ | `liner_library_view_mode`                                             | Grid or list in the library                                                                              |
++| `liner_video_backdrop_v1`                                             | Blur of the local video backdrop, for pages and for the fullscreen player                                |
+ | `liner_locale`, `theme`                                               | Language and theme                                                                                       |
+ | `liner_lyrics_*`, `liner:artist:*`, `liner:search:*`, `liner:query:*` | Small caches                                                                                             |
+ 
+diff --git a/electron/channel.ts b/electron/channel.ts
+index e07a72a8..43e0cec1 100644
+--- a/electron/channel.ts
++++ b/electron/channel.ts
+@@ -4,7 +4,8 @@ import type { App } from "electron";
+ declare const __LINER_CHANNEL__: string;
+ 
+ export const IS_STAGING = __LINER_CHANNEL__ === "staging";
+-export const UPDATES_DISABLED = IS_STAGING;
++// an official update would replace the modded build
++export const UPDATES_DISABLED = IS_STAGING || __LINER_CHANNEL__ === "mod";
+ 
+ // a second dev copy next to the first (another account, another session): `LINER_PROFILE=2`
+ const DEV_PROFILE = /^[\w-]{1,32}$/;
+diff --git a/electron/local-tracks/importer.ts b/electron/local-tracks/importer.ts
+index d8baa249..823f8de4 100644
+--- a/electron/local-tracks/importer.ts
++++ b/electron/local-tracks/importer.ts
+@@ -4,9 +4,16 @@ import fsp from "node:fs/promises";
+ import path from "node:path";
+ import { pipeline } from "node:stream/promises";
+ import { audioExtension, readLocalTrackTags } from "./metadata.js";
+-import { LOCAL_AUDIO_EXTENSIONS, type LocalTrackRecord } from "./types.js";
++import {
++  LOCAL_AUDIO_EXTENSIONS,
++  LOCAL_VIDEO_EXTENSIONS,
++  type LocalTrackRecord,
++} from "./types.js";
+ 
+-const SUPPORTED = new Set<string>(LOCAL_AUDIO_EXTENSIONS);
++const SUPPORTED = new Set<string>([
++  ...LOCAL_AUDIO_EXTENSIONS,
++  ...LOCAL_VIDEO_EXTENSIONS,
++]);
+ 
+ async function hashFile(filePath: string): Promise<string> {
+   const hash = crypto.createHash("sha1");
+diff --git a/electron/local-tracks/ipc.ts b/electron/local-tracks/ipc.ts
+index c58b41cc..a78d23b4 100644
+--- a/electron/local-tracks/ipc.ts
++++ b/electron/local-tracks/ipc.ts
+@@ -4,7 +4,7 @@ import { handleTrusted } from "../ipc-guard.js";
+ import { LocalTrackLibrary } from "./library.js";
+ import { handleLocalTrackScheme } from "./protocol.js";
+ import type { SavedTrackLibrary } from "../saved-tracks/library.js";
+-import { LOCAL_AUDIO_EXTENSIONS } from "./types.js";
++import { LOCAL_AUDIO_EXTENSIONS, LOCAL_VIDEO_EXTENSIONS } from "./types.js";
+ 
+ const stringList = (value: unknown): string[] =>
+   Array.isArray(value)
+@@ -29,7 +29,12 @@ export function setupLocalTracks(saved: SavedTrackLibrary) {
+     const owner = BrowserWindow.fromWebContents(event.sender);
+     const options: Electron.OpenDialogOptions = {
+       properties: ["openFile", "multiSelections"],
+-      filters: [{ name: "Audio", extensions: [...LOCAL_AUDIO_EXTENSIONS] }],
++      filters: [
++        {
++          name: "Audio, Video",
++          extensions: [...LOCAL_AUDIO_EXTENSIONS, ...LOCAL_VIDEO_EXTENSIONS],
++        },
++      ],
+     };
+     const picked = owner
+       ? await dialog.showOpenDialog(owner, options)
+@@ -38,6 +43,14 @@ export function setupLocalTracks(saved: SavedTrackLibrary) {
+     return library.importFiles(picked.filePaths);
+   });
+ 
++  handleTrusted(
++    "local-tracks:set-cover",
++    (_event, id: unknown, jpeg: unknown) =>
++      typeof id === "string" && jpeg instanceof Uint8Array
++        ? library.setCover(id, jpeg)
++        : null,
++  );
++
+   handleTrusted("local-tracks:remove", (_event, ids: unknown) =>
+     library.remove(stringList(ids)),
+   );
+diff --git a/electron/local-tracks/library.test.ts b/electron/local-tracks/library.test.ts
+index 461d78df..6dc88b34 100644
+--- a/electron/local-tracks/library.test.ts
++++ b/electron/local-tracks/library.test.ts
+@@ -105,6 +105,32 @@ describe("LocalTrackLibrary", () => {
+     expect(await library.usage()).toEqual({ count: 0, bytes: 0 });
+   });
+ 
++  it("imports videos and keeps a captured frame as their cover", async () => {
++    const library = new LocalTrackLibrary(root);
++    const { added } = await library.importFiles([
++      await source("clip.mp4", "mp4"),
++      await source("phone.MOV", "mov"),
++    ]);
++    expect(added.map((record) => record.mimeType)).toEqual([
++      "video/mp4",
++      "video/mp4",
++    ]);
++    const [{ id }] = added;
++    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff);
++
++    expect(await library.setCover(id, Uint8Array.of(1, 2))).toBeNull();
++    expect(await library.setCover("0".repeat(20), jpeg)).toBeNull();
++    expect(await library.setCover(id, jpeg)).toMatchObject({
++      coverFile: `${id}.jpg`,
++    });
++    expect(await library.setCover(id, jpeg)).toBeNull();
++    const cover = await new LocalTrackLibrary(root).locate("cover", id);
++    expect(new Uint8Array(await fs.readFile(cover!.path))).toEqual(jpeg);
++
++    await library.remove([id]);
++    await expect(fs.access(cover!.path)).rejects.toThrow();
++  });
++
+   it("refuses ids that could escape the library folder", async () => {
+     const library = new LocalTrackLibrary(root);
+     expect(await library.locate("audio", "../../etc/passwd")).toBeNull();
+diff --git a/electron/local-tracks/library.ts b/electron/local-tracks/library.ts
+index 5799a3a3..a5dace32 100644
+--- a/electron/local-tracks/library.ts
++++ b/electron/local-tracks/library.ts
+@@ -9,6 +9,7 @@ import type {
+ import { bestEffortAsync } from "../best-effort.js";
+ 
+ const ID_PATTERN = /^[a-f0-9]{20}$/;
++const MAX_COVER_BYTES = 5 * 1024 * 1024;
+ const LIBRARY_FOLDERS = ["audio", "covers"] as const;
+ 
+ async function folderBytes(folder: string): Promise<number> {
+@@ -103,6 +104,24 @@ export class LocalTrackLibrary {
+     });
+   }
+ 
++  /** keeps a video frame as the cover of a file that came without artwork */
++  setCover(id: string, jpeg: Uint8Array): Promise<LocalTrackRecord | null> {
++    return this.serialized(async () => {
++      const isJpeg = jpeg[0] === 0xff && jpeg[1] === 0xd8;
++      if (!isJpeg || jpeg.byteLength > MAX_COVER_BYTES) return null;
++      const records = await this.load();
++      const record = records.find((entry) => entry.id === id);
++      if (!record || record.coverFile) return null;
++      const updated = { ...record, coverFile: `${id}.jpg` };
++      await fsp.mkdir(this.filePath("covers"), { recursive: true });
++      await fsp.writeFile(this.filePath("covers", updated.coverFile), jpeg);
++      await this.save(
++        records.map((entry) => (entry === record ? updated : entry)),
++      );
++      return updated;
++    });
++  }
++
+   remove(ids: string[]): Promise<void> {
+     return this.serialized(async () => {
+       const removing = new Set(ids);
+diff --git a/electron/local-tracks/metadata.ts b/electron/local-tracks/metadata.ts
+index 2b8ca4a0..fec2a02d 100644
+--- a/electron/local-tracks/metadata.ts
++++ b/electron/local-tracks/metadata.ts
+@@ -19,6 +19,10 @@ const MIME_BY_EXTENSION: Record<string, string> = {
+   opus: "audio/ogg",
+   wav: "audio/wav",
+   webm: "audio/webm",
++  mp4: "video/mp4",
++  m4v: "video/mp4",
++  // Chromium refuses video/quicktime but reads the same H.264 inside as mp4
++  mov: "video/mp4",
+ };
+ 
+ const EXTENSION_BY_IMAGE_MIME: Record<string, string> = {
+diff --git a/electron/local-tracks/types.ts b/electron/local-tracks/types.ts
+index 7ea8cc70..dde587cf 100644
+--- a/electron/local-tracks/types.ts
++++ b/electron/local-tracks/types.ts
+@@ -33,3 +33,5 @@ export const LOCAL_AUDIO_EXTENSIONS = [
+   "wav",
+   "webm",
+ ] as const;
++
++export const LOCAL_VIDEO_EXTENSIONS = ["mp4", "m4v", "mov"] as const;
+diff --git a/electron/preload.ts b/electron/preload.ts
+index 56eaba0d..9b7c5793 100644
+--- a/electron/preload.ts
++++ b/electron/preload.ts
+@@ -203,6 +203,10 @@ export interface LinerElectronApi {
+   localTracksList: () => Promise<LocalTrackRecord[]>;
+   localTracksImport: (paths: string[]) => Promise<LocalImportResult>;
+   localTracksPick: () => Promise<LocalImportResult | null>;
++  localTracksSetCover: (
++    id: string,
++    jpeg: Uint8Array,
++  ) => Promise<LocalTrackRecord | null>;
+   localTracksRemove: (ids: string[]) => Promise<void>;
+   localTracksRemoveAll: () => Promise<number>;
+   localTracksUsage: () => Promise<LocalLibraryUsage>;
+@@ -454,6 +458,8 @@ const api: LinerElectronApi = {
+   localTracksImport: (paths) =>
+     ipcRenderer.invoke("local-tracks:import", paths),
+   localTracksPick: () => ipcRenderer.invoke("local-tracks:pick"),
++  localTracksSetCover: (id, jpeg) =>
++    ipcRenderer.invoke("local-tracks:set-cover", id, jpeg),
+   localTracksRemove: (ids) => ipcRenderer.invoke("local-tracks:remove", ids),
+   localTracksRemoveAll: () => ipcRenderer.invoke("local-tracks:remove-all"),
+   localTracksUsage: () => ipcRenderer.invoke("local-tracks:usage"),
+diff --git a/package.json b/package.json
+index f58d033a..f952d45c 100644
+--- a/package.json
++++ b/package.json
+@@ -30,6 +30,7 @@
+     "electron:build:linux": "tsc -b && vite build && electron-builder --linux",
+     "electron:build:win": "tsc -b && vite build && electron-builder --win",
+     "electron:build:staging": "tsc -b && vite build --mode staging && electron-builder --win --publish never -c.appId=com.hkamori.liner.staging -c.productName=\"Liner Staging\" -c.nsis.shortcutName=\"Liner Staging\"",
++    "electron:build:mod": "tsc -b && vite build --mode mod && electron-builder --win --publish never",
+     "electron:build:mac": "tsc -b && vite build && electron-builder --mac"
+   },
+   "build": {
+diff --git a/src/app/layout/AppFrame.tsx b/src/app/layout/AppFrame.tsx
+index a22e450a..094bdd39 100644
+--- a/src/app/layout/AppFrame.tsx
++++ b/src/app/layout/AppFrame.tsx
+@@ -29,7 +29,7 @@ import { useDisableButtonFocus } from "@/shared/hooks/useDisableButtonFocus";
+ import { useWindowPresence } from "@/features/navigation";
+ import { useWindowState } from "@/features/navigation";
+ import { FullscreenPlayer } from "@/widgets/fullscreen-player";
+-import { MiniPlayer } from "@/features/player";
++import { MiniPlayer, VideoBackdrop } from "@/features/player";
+ import { playerEngine } from "@/shared/playback/engine/playerEngine";
+ import { usePlayerStore } from "@/shared/playback/store/playerStore";
+ import { useTheme } from "next-themes";
+@@ -360,12 +360,13 @@ export default function AppFrame({ children }: AppFrameProps) {
+               }}
+               transition={RIGHT_DRAWER_TRANSITION}
+               className={cn(
+-                "flex-1 min-w-0 flex flex-col relative h-full overflow-hidden bg-bg-primary [--page-inset-top:8px]",
++                "group/video-page flex-1 min-w-0 flex flex-col relative h-full overflow-hidden bg-bg-primary [--page-inset-top:8px]",
+                 "rounded-[14px]",
+                 "[--page-inset-bottom:0px] [--floating-inset-bottom:0px]",
+               )}
+             >
+               {coverGlow ? <DynamicBlurBackground isDark={isDark} /> : null}
++              {isFullscreenPlayer ? null : <VideoBackdrop place="page" />}
+               <div
+                 ref={mainScrollRef}
+                 className={`relative z-10 h-full ${
+diff --git a/src/features/library/local/hooks/useAudioFileDrop.ts b/src/features/library/local/hooks/useAudioFileDrop.ts
+index 0591c04c..4d14baa1 100644
+--- a/src/features/library/local/hooks/useAudioFileDrop.ts
++++ b/src/features/library/local/hooks/useAudioFileDrop.ts
+@@ -1,6 +1,6 @@
+ import { useEffect, useRef, useState } from "react";
+ 
+-const AUDIO_EXTENSION = /\.(mp3|flac|m4a|aac|ogg|opus|wav|webm)$/i;
++const AUDIO_EXTENSION = /\.(mp3|flac|m4a|aac|ogg|opus|wav|webm|mp4|m4v|mov)$/i;
+ 
+ const carriesFiles = (event: DragEvent) =>
+   Array.from(event.dataTransfer?.types ?? []).includes("Files");
+diff --git a/src/features/player/index.ts b/src/features/player/index.ts
+index 81ad397b..1d34b90e 100644
+--- a/src/features/player/index.ts
++++ b/src/features/player/index.ts
+@@ -21,6 +21,7 @@ export {
+   POPUP_WIDTH,
+   type PopupPlacement,
+ } from "./ui/PlayerPopup";
++export { VideoBackdrop } from "./ui/VideoBackdrop";
+ export { VolumePicker, type VolumePickerProps } from "./ui/VolumePicker";
+ export {
+   SpeedPitchPicker,
+diff --git a/src/features/player/ui/VideoBackdrop.tsx b/src/features/player/ui/VideoBackdrop.tsx
+new file mode 100644
+index 00000000..f73b7dd6
+--- /dev/null
++++ b/src/features/player/ui/VideoBackdrop.tsx
+@@ -0,0 +1,120 @@
++import { useEffect, useRef, useState } from "react";
++import { useTranslation } from "@/languages";
++import { cn } from "@/shared/lib";
++import { isLocalTrackId, localTrackAudioUrl } from "@/shared/media/local";
++import { usePlayerStore } from "@/shared/playback/store/playerStore";
++import {
++  MAX_VIDEO_BLUR,
++  useVideoBackdropStore,
++  type VideoBackdropPlace,
++} from "@/shared/preferences/videoBackdropStore";
++import { Slider } from "@/shared/ui";
++
++const MAX_DRIFT_S = 0.25;
++const SYNC_EVENTS = [
++  "play",
++  "playing",
++  "pause",
++  "waiting",
++  "seeked",
++  "ratechange",
++  "timeupdate",
++  "loadedmetadata",
++] as const;
++
++function followAudio(video: HTMLVideoElement, audio: HTMLAudioElement) {
++  const sync = () => {
++    if (audio.src !== video.src) {
++      video.pause();
++      return;
++    }
++    video.playbackRate = audio.playbackRate;
++    if (Math.abs(video.currentTime - audio.currentTime) > MAX_DRIFT_S)
++      video.currentTime = audio.currentTime;
++    if (audio.paused) video.pause();
++    else if (video.paused) void video.play().catch(() => {});
++  };
++  for (const type of SYNC_EVENTS) audio.addEventListener(type, sync);
++  video.addEventListener("loadedmetadata", sync);
++  sync();
++  return () => {
++    for (const type of SYNC_EVENTS) audio.removeEventListener(type, sync);
++    video.removeEventListener("loadedmetadata", sync);
++  };
++}
++
++function LocalVideo({
++  trackId,
++  place,
++}: {
++  trackId: string;
++  place: VideoBackdropPlace;
++}) {
++  const { t } = useTranslation();
++  const videoRef = useRef<HTMLVideoElement>(null);
++  const [hasPicture, setHasPicture] = useState(false);
++  const blur = useVideoBackdropStore((state) => state.blur[place]);
++  const setBlur = useVideoBackdropStore((state) => state.setBlur);
++
++  useEffect(() => {
++    const video = videoRef.current;
++    const audio = document.getElementById("liner-audio");
++    if (!video || !(audio instanceof HTMLAudioElement)) return;
++    return followAudio(video, audio);
++  }, []);
++
++  return (
++    <>
++      <video
++        ref={videoRef}
++        src={localTrackAudioUrl(trackId)}
++        muted
++        playsInline
++        preload="auto"
++        aria-hidden="true"
++        onLoadedData={(event) =>
++          setHasPicture(event.currentTarget.videoWidth > 0)
++        }
++        className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ease-out"
++        style={{
++          opacity: hasPicture ? (place === "page" ? 0.28 : 1) : 0,
++          filter: blur > 0 ? `blur(${blur}px)` : undefined,
++          // the blur fades the edges out, so they are pushed outside the frame
++          transform: blur > 0 ? `scale(${1 + blur / 130})` : undefined,
++        }}
++      />
++      {hasPicture && (
++        <div
++          data-no-window-drag
++          className={cn(
++            "absolute bottom-[16px] left-[16px] z-20 flex items-center gap-[10px] opacity-0 transition-opacity duration-200 focus-within:opacity-100",
++            place === "page"
++              ? "group-hover/video-page:opacity-100"
++              : "group-hover/video-fullscreen:opacity-100",
++          )}
++        >
++          <span
++            aria-hidden="true"
++            className="h-[16px] w-[16px] shrink-0 rounded-full bg-linear-to-b from-text-primary to-transparent"
++          />
++          <Slider
++            value={blur}
++            onChange={(value) => setBlur(place, value)}
++            max={MAX_VIDEO_BLUR}
++            unit=" px"
++            showValue={false}
++            ariaLabel={t("player.video_blur")}
++            className="w-[180px]"
++          />
++        </div>
++      )}
++    </>
++  );
++}
++
++/** Picture of the local video being played, silent and following the player's audio element. */
++export function VideoBackdrop({ place }: { place: VideoBackdropPlace }) {
++  const trackId = usePlayerStore((state) => state.currentTrack?.id);
++  if (!trackId || !isLocalTrackId(trackId)) return null;
++  return <LocalVideo key={trackId} trackId={trackId} place={place} />;
++}
+diff --git a/src/languages/locales/en.json b/src/languages/locales/en.json
+index cc2410b2..79f2d44d 100644
+--- a/src/languages/locales/en.json
++++ b/src/languages/locales/en.json
+@@ -287,11 +287,11 @@
+     "search_music": "Search music",
+     "local": {
+       "title": "On this device",
+-      "subtitle": "Your own audio files. They stay on this computer and never go to YouTube or Liner servers.",
++      "subtitle": "Your own audio and video files. They stay on this computer and never go to YouTube or Liner servers.",
+       "add_files": "Add files",
+       "importing": "Adding…",
+       "empty_title": "No local files yet",
+-      "empty_subtitle": "Add MP3, FLAC, M4A, OGG, OPUS or WAV files, or drop them anywhere in the window.",
++      "empty_subtitle": "Add MP3, FLAC, M4A, OGG, OPUS, WAV, MP4, MOV or WEBM files, or drop them anywhere in the window.",
+       "drop_title": "Drop to add to Liner",
+       "drop_subtitle": "Files are copied to this device only",
+       "drop_count_one": "{count} file",
+@@ -303,7 +303,7 @@
+       "already_added": "These files are already added",
+       "import_failed_one": "Couldn't add {count} file",
+       "import_failed_other": "Couldn't add {count} files",
+-      "unsupported": "These files aren't supported audio",
++      "unsupported": "These files aren't supported audio or video",
+       "remove": "Remove from device",
+       "remove_all": "Remove all imported files",
+       "remove_all_title": "Remove all local music?",
+@@ -536,6 +536,7 @@
+     "queue": "Queue",
+     "lyrics": "Lyrics",
+     "volume": "Volume",
++    "video_blur": "Video blur",
+     "mute": "Mute",
+     "unmute": "Unmute",
+     "decrease": "Decrease",
+diff --git a/src/languages/locales/fr.json b/src/languages/locales/fr.json
+index b728f324..b3df55d5 100644
+--- a/src/languages/locales/fr.json
++++ b/src/languages/locales/fr.json
+@@ -286,11 +286,11 @@
+     "search_music": "Rechercher de la musique",
+     "local": {
+       "title": "Sur cet appareil",
+-      "subtitle": "Tes propres fichiers audio. Ils restent sur cet ordinateur et ne sont jamais envoyés à YouTube ou aux serveurs de Liner.",
++      "subtitle": "Tes propres fichiers audio et vidéo. Ils restent sur cet ordinateur et ne sont jamais envoyés à YouTube ou aux serveurs de Liner.",
+       "add_files": "Ajouter des fichiers",
+       "importing": "Ajout en cours…",
+       "empty_title": "Aucun fichier local pour le moment",
+-      "empty_subtitle": "Ajoute des fichiers MP3, FLAC, M4A, OGG, OPUS ou WAV, ou glisse-les n'importe où dans la fenêtre.",
++      "empty_subtitle": "Ajoute des fichiers MP3, FLAC, M4A, OGG, OPUS, WAV, MP4, MOV ou WEBM, ou glisse-les n'importe où dans la fenêtre.",
+       "drop_title": "Déposer pour ajouter à Liner",
+       "drop_subtitle": "Les fichiers sont copiés uniquement sur cet appareil",
+       "drop_count_one": "{count} fichier",
+@@ -306,7 +306,7 @@
+       "import_failed_one": "Impossible d'ajouter {count} fichier",
+       "import_failed_many": "Impossible d'ajouter {count} fichiers",
+       "import_failed_other": "Impossible d'ajouter {count} fichiers",
+-      "unsupported": "Ces fichiers ne sont pas des formats audio pris en charge",
++      "unsupported": "Ces fichiers ne sont pas des formats audio ou vidéo pris en charge",
+       "remove": "Supprimer de l'appareil",
+       "remove_all": "Tout supprimer",
+       "remove_all_title": "Supprimer toute la musique locale ?",
+@@ -524,6 +524,7 @@
+     "reverb_hint": "Espace atmosphérique et profondeur d'ambiance",
+     "reverb_amount": "Réverbération",
+     "volume": "Volume",
++    "video_blur": "Flou de la vidéo",
+     "previous": "Précédent",
+     "open_player": "Ouvrir le lecteur",
+     "next": "Suivant",
+diff --git a/src/shared/library/local/store/localLibraryStore.ts b/src/shared/library/local/store/localLibraryStore.ts
+index 9aac53c0..cd170026 100644
+--- a/src/shared/library/local/store/localLibraryStore.ts
++++ b/src/shared/library/local/store/localLibraryStore.ts
+@@ -1,5 +1,6 @@
+ import { create } from "zustand";
+ import {
++  captureVideoThumbnail,
+   isLocalTrackId,
+   localRecordToTrack,
+   toLocalTrackId,
+@@ -39,7 +40,25 @@ const withTracks = (records: LocalTrackRecord[]) => {
+   return { records: sorted, tracks: sorted.map(localRecordToTrack) };
+ };
+ 
++const mayHoldVideo = (mimeType: string) =>
++  mimeType.startsWith("video/") || mimeType === "audio/webm";
++
+ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => {
++  const addVideoCovers = async (records: LocalTrackRecord[]) => {
++    for (const { id, coverFile, mimeType } of records) {
++      if (coverFile || !mayHoldVideo(mimeType)) continue;
++      const jpeg = await captureVideoThumbnail(id);
++      const updated =
++        jpeg && (await window.linerElectron?.localTracksSetCover(id, jpeg));
++      if (!updated) continue;
++      set(
++        withTracks(
++          get().records.map((record) => (record.id === id ? updated : record)),
++        ),
++      );
++    }
++  };
++
+   const runImport = async (
+     request: () => Promise<LocalImportResult | null>,
+   ): Promise<LocalImportResult | null> => {
+@@ -48,6 +67,7 @@ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => {
+       const result = await request();
+       if (result && result.added.length > 0) {
+         set(withTracks([...get().records, ...result.added]));
++        void addVideoCovers(result.added).catch(() => {});
+       }
+       return result;
+     } finally {
+@@ -72,6 +92,7 @@ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => {
+       try {
+         const records = await bridge.localTracksList();
+         set({ ...withTracks(records), loadState: "ready" });
++        void addVideoCovers(records).catch(() => {});
+       } catch {
+         set({ loadState: "ready" });
+       }
+diff --git a/src/shared/media/local/index.ts b/src/shared/media/local/index.ts
+index d232a9fd..0c4c32ec 100644
+--- a/src/shared/media/local/index.ts
++++ b/src/shared/media/local/index.ts
+@@ -11,3 +11,4 @@ export {
+   type LocalLibraryUsage,
+   type LocalTrackRecord,
+ } from "./localTrack";
++export { captureVideoThumbnail } from "./videoThumbnail";
+diff --git a/src/shared/media/local/videoThumbnail.ts b/src/shared/media/local/videoThumbnail.ts
+new file mode 100644
+index 00000000..5d3caf41
+--- /dev/null
++++ b/src/shared/media/local/videoThumbnail.ts
+@@ -0,0 +1,52 @@
++import { localTrackAudioUrl, toLocalTrackId } from "./localTrackIds";
++
++const MAX_SIDE = 640;
++const TIMEOUT_MS = 15_000;
++
++/** JPEG frame taken a quarter into the file, or null when it holds no readable picture */
++export async function captureVideoThumbnail(
++  fileId: string,
++): Promise<Uint8Array | null> {
++  const video = document.createElement("video");
++  video.crossOrigin = "anonymous";
++  video.muted = true;
++  video.preload = "auto";
++  const signal = AbortSignal.timeout(TIMEOUT_MS);
++  const reached = (type: "loadedmetadata" | "seeked") =>
++    new Promise<void>((resolve, reject) => {
++      const fail = () => reject(new Error("unreadable video"));
++      video.addEventListener(type, () => resolve(), { once: true, signal });
++      video.addEventListener("error", fail, { once: true, signal });
++      signal.addEventListener("abort", fail, { once: true });
++    });
++  try {
++    const metadata = reached("loadedmetadata");
++    video.src = localTrackAudioUrl(toLocalTrackId(fileId));
++    await metadata;
++    if (!video.videoWidth || !video.videoHeight) return null;
++    const seeked = reached("seeked");
++    video.currentTime = Number.isFinite(video.duration)
++      ? video.duration / 4
++      : 0.1;
++    await seeked;
++    const scale = Math.min(
++      1,
++      MAX_SIDE / Math.max(video.videoWidth, video.videoHeight),
++    );
++    const canvas = document.createElement("canvas");
++    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
++    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
++    const context = canvas.getContext("2d");
++    if (!context) return null;
++    context.drawImage(video, 0, 0, canvas.width, canvas.height);
++    const blob = await new Promise<Blob | null>((resolve) =>
++      canvas.toBlob(resolve, "image/jpeg", 0.85),
++    );
++    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
++  } catch {
++    return null;
++  } finally {
++    video.removeAttribute("src");
++    video.load();
++  }
++}
+diff --git a/src/shared/preferences/videoBackdropStore.ts b/src/shared/preferences/videoBackdropStore.ts
+new file mode 100644
+index 00000000..e0fcfb20
+--- /dev/null
++++ b/src/shared/preferences/videoBackdropStore.ts
+@@ -0,0 +1,31 @@
++import { create } from "zustand";
++import { persist, createJSONStorage } from "zustand/middleware";
++import { debouncedStorage } from "@/shared/utils/storage";
++
++export type VideoBackdropPlace = "page" | "fullscreen";
++
++export const MAX_VIDEO_BLUR = 40;
++const DEFAULT_BLUR: Record<VideoBackdropPlace, number> = {
++  page: 8,
++  fullscreen: 0,
++};
++
++interface VideoBackdropState {
++  blur: Record<VideoBackdropPlace, number>;
++  setBlur: (place: VideoBackdropPlace, blur: number) => void;
++}
++
++export const useVideoBackdropStore = create<VideoBackdropState>()(
++  persist(
++    (set) => ({
++      blur: DEFAULT_BLUR,
++      setBlur: (place, blur) =>
++        set((state) => ({ blur: { ...state.blur, [place]: blur } })),
++    }),
++    {
++      name: "liner_video_backdrop_v1",
++      storage: createJSONStorage(() => debouncedStorage),
++      partialize: (state) => ({ blur: state.blur }),
++    },
++  ),
++);
+diff --git a/src/widgets/fullscreen-player/ui/FullscreenPlayer.tsx b/src/widgets/fullscreen-player/ui/FullscreenPlayer.tsx
+index fca894fa..a68edefe 100644
+--- a/src/widgets/fullscreen-player/ui/FullscreenPlayer.tsx
++++ b/src/widgets/fullscreen-player/ui/FullscreenPlayer.tsx
+@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
+ import { usePlayerStore } from "@/shared/playback/store/playerStore";
+ import { cn } from "@/shared/lib";
+ import { Notch } from "@/shared/ui";
++import { VideoBackdrop } from "@/features/player";
+ import { FullscreenTopNotch } from "./FullscreenTopNotch";
+ import { LyricsNotchStatus } from "./LyricsNotchStatus";
+ import { FullscreenFrameGlass } from "./FullscreenFrameGlass";
+@@ -95,7 +96,7 @@ export function FullscreenPlayer({
+   return (
+     <div
+       data-theme="dark"
+-      className="dark relative h-full w-full overflow-hidden bg-black text-white"
++      className="group/video-fullscreen dark relative h-full w-full overflow-hidden bg-black text-white"
+     >
+       <div className="absolute inset-0 overflow-hidden">
+         <div
+@@ -125,7 +126,9 @@ export function FullscreenPlayer({
+         ) : null}
+       </div>
+ 
+-      <div className="absolute inset-0 z-[1] bg-black/40" />
++      <VideoBackdrop place="fullscreen" />
++
++      <div className="pointer-events-none absolute inset-0 z-[1] bg-black/40" />
+ 
+       <FullscreenFrameGlass />
+ 
