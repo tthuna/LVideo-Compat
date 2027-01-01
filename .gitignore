@@ -39,6 +39,12 @@ renderer.log
 !.env.staging
 !.env.mod
 
+# android mod: signing key, tools output and apks never leave this machine
+/android/.local/
+/android/build/
+*.apk
+*.keystore
+
 # typescript
 *.tsbuildinfo
 
