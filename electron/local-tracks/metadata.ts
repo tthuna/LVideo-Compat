@@ -19,6 +19,10 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   opus: "audio/ogg",
   wav: "audio/wav",
   webm: "audio/webm",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  // Chromium refuses video/quicktime but reads the same H.264 inside as mp4
+  mov: "video/mp4",
 };
 
 const EXTENSION_BY_IMAGE_MIME: Record<string, string> = {

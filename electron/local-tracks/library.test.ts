@@ -105,6 +105,32 @@ describe("LocalTrackLibrary", () => {
     expect(await library.usage()).toEqual({ count: 0, bytes: 0 });
   });
 
+  it("imports videos and keeps a captured frame as their cover", async () => {
+    const library = new LocalTrackLibrary(root);
+    const { added } = await library.importFiles([
+      await source("clip.mp4", "mp4"),
+      await source("phone.MOV", "mov"),
+    ]);
+    expect(added.map((record) => record.mimeType)).toEqual([
+      "video/mp4",
+      "video/mp4",
+    ]);
+    const [{ id }] = added;
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff);
+
+    expect(await library.setCover(id, Uint8Array.of(1, 2))).toBeNull();
+    expect(await library.setCover("0".repeat(20), jpeg)).toBeNull();
+    expect(await library.setCover(id, jpeg)).toMatchObject({
+      coverFile: `${id}.jpg`,
+    });
+    expect(await library.setCover(id, jpeg)).toBeNull();
+    const cover = await new LocalTrackLibrary(root).locate("cover", id);
+    expect(new Uint8Array(await fs.readFile(cover!.path))).toEqual(jpeg);
+
+    await library.remove([id]);
+    await expect(fs.access(cover!.path)).rejects.toThrow();
+  });
+
   it("refuses ids that could escape the library folder", async () => {
     const library = new LocalTrackLibrary(root);
     expect(await library.locate("audio", "../../etc/passwd")).toBeNull();

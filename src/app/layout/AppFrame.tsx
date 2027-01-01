@@ -29,7 +29,7 @@ import { useDisableButtonFocus } from "@/shared/hooks/useDisableButtonFocus";
 import { useWindowPresence } from "@/features/navigation";
 import { useWindowState } from "@/features/navigation";
 import { FullscreenPlayer } from "@/widgets/fullscreen-player";
-import { MiniPlayer } from "@/features/player";
+import { MiniPlayer, VideoBackdrop } from "@/features/player";
 import { playerEngine } from "@/shared/playback/engine/playerEngine";
 import { usePlayerStore } from "@/shared/playback/store/playerStore";
 import { useTheme } from "next-themes";
@@ -360,12 +360,13 @@ export default function AppFrame({ children }: AppFrameProps) {
               }}
               transition={RIGHT_DRAWER_TRANSITION}
               className={cn(
-                "flex-1 min-w-0 flex flex-col relative h-full overflow-hidden bg-bg-primary [--page-inset-top:8px]",
+                "group/video-page flex-1 min-w-0 flex flex-col relative h-full overflow-hidden bg-bg-primary [--page-inset-top:8px]",
                 "rounded-[14px]",
                 "[--page-inset-bottom:0px] [--floating-inset-bottom:0px]",
               )}
             >
               {coverGlow ? <DynamicBlurBackground isDark={isDark} /> : null}
+              {isFullscreenPlayer ? null : <VideoBackdrop place="page" />}
               <div
                 ref={mainScrollRef}
                 className={`relative z-10 h-full ${

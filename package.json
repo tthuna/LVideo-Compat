@@ -30,6 +30,7 @@
     "electron:build:linux": "tsc -b && vite build && electron-builder --linux",
     "electron:build:win": "tsc -b && vite build && electron-builder --win",
     "electron:build:staging": "tsc -b && vite build --mode staging && electron-builder --win --publish never -c.appId=com.hkamori.liner.staging -c.productName=\"Liner Staging\" -c.nsis.shortcutName=\"Liner Staging\"",
+    "electron:build:mod": "tsc -b && vite build --mode mod && electron-builder --win --publish never",
     "electron:build:mac": "tsc -b && vite build && electron-builder --mac"
   },
   "build": {

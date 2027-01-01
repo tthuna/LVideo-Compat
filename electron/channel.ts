@@ -4,7 +4,8 @@ import type { App } from "electron";
 declare const __LINER_CHANNEL__: string;
 
 export const IS_STAGING = __LINER_CHANNEL__ === "staging";
-export const UPDATES_DISABLED = IS_STAGING;
+// an official update would replace the modded build
+export const UPDATES_DISABLED = IS_STAGING || __LINER_CHANNEL__ === "mod";
 
 // a second dev copy next to the first (another account, another session): `LINER_PROFILE=2`
 const DEV_PROFILE = /^[\w-]{1,32}$/;

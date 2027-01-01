@@ -33,9 +33,9 @@ played tracks are evicted (`src/shared/storage/audioCache.ts`).
 | ---------------------------------- | ---------------------------------------------- | ---------------------------------- |
 | `auth/session.json`                | Liner session, encrypted with `safeStorage`    | `electron/auth-session-store.ts`   |
 | `auth/youtube-session.json`        | YouTube account tokens, encrypted the same way | `electron/auth-session-ipc.ts`     |
-| `local-tracks/library.json`        | Index of imported audio files                  | `electron/local-tracks/library.ts` |
-| `local-tracks/audio/<hash>.<ext>`  | Copies of imported audio files                 | same                               |
-| `local-tracks/covers/<hash>.<ext>` | Artwork taken from their tags                  | same                               |
+| `local-tracks/library.json`        | Index of imported media files                  | `electron/local-tracks/library.ts` |
+| `local-tracks/audio/<hash>.<ext>`  | Copies of imported media files                 | same                               |
+| `local-tracks/covers/<hash>.<ext>` | Artwork from tags, or a frame                  | same                               |
 
 Imported files are copies, so the originals can be moved or deleted. They are served to
 the renderer through the `liner-local://audio/<hash>` and `liner-local://cover/<hash>`
@@ -58,6 +58,7 @@ Settings and small state, as zustand `persist` stores or plain keys.
 | `liner_youtube_page_id`                                               | The brand channel picked for the YouTube account                                                         |
 | `liner_search_history`                                                | Recent searches                                                                                          |
 | `liner_library_view_mode`                                             | Grid or list in the library                                                                              |
+| `liner_video_backdrop_v1`                                             | Blur of the local video backdrop, for pages and for the fullscreen player                                |
 | `liner_locale`, `theme`                                               | Language and theme                                                                                       |
 | `liner_lyrics_*`, `liner:artist:*`, `liner:search:*`, `liner:query:*` | Small caches                                                                                             |
 

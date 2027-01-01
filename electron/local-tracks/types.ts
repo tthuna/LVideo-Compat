@@ -33,3 +33,5 @@ export const LOCAL_AUDIO_EXTENSIONS = [
   "wav",
   "webm",
 ] as const;
+
+export const LOCAL_VIDEO_EXTENSIONS = ["mp4", "m4v", "mov"] as const;

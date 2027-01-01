@@ -4,7 +4,7 @@ import { handleTrusted } from "../ipc-guard.js";
 import { LocalTrackLibrary } from "./library.js";
 import { handleLocalTrackScheme } from "./protocol.js";
 import type { SavedTrackLibrary } from "../saved-tracks/library.js";
-import { LOCAL_AUDIO_EXTENSIONS } from "./types.js";
+import { LOCAL_AUDIO_EXTENSIONS, LOCAL_VIDEO_EXTENSIONS } from "./types.js";
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value)
@@ -29,7 +29,12 @@ export function setupLocalTracks(saved: SavedTrackLibrary) {
     const owner = BrowserWindow.fromWebContents(event.sender);
     const options: Electron.OpenDialogOptions = {
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "Audio", extensions: [...LOCAL_AUDIO_EXTENSIONS] }],
+      filters: [
+        {
+          name: "Audio, Video",
+          extensions: [...LOCAL_AUDIO_EXTENSIONS, ...LOCAL_VIDEO_EXTENSIONS],
+        },
+      ],
     };
     const picked = owner
       ? await dialog.showOpenDialog(owner, options)
@@ -37,6 +42,14 @@ export function setupLocalTracks(saved: SavedTrackLibrary) {
     if (picked.canceled || picked.filePaths.length === 0) return null;
     return library.importFiles(picked.filePaths);
   });
+
+  handleTrusted(
+    "local-tracks:set-cover",
+    (_event, id: unknown, jpeg: unknown) =>
+      typeof id === "string" && jpeg instanceof Uint8Array
+        ? library.setCover(id, jpeg)
+        : null,
+  );
 
   handleTrusted("local-tracks:remove", (_event, ids: unknown) =>
     library.remove(stringList(ids)),

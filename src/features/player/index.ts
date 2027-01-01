@@ -21,6 +21,7 @@ export {
   POPUP_WIDTH,
   type PopupPlacement,
 } from "./ui/PlayerPopup";
+export { VideoBackdrop } from "./ui/VideoBackdrop";
 export { VolumePicker, type VolumePickerProps } from "./ui/VolumePicker";
 export {
   SpeedPitchPicker,

@@ -9,6 +9,7 @@ import type {
 import { bestEffortAsync } from "../best-effort.js";
 
 const ID_PATTERN = /^[a-f0-9]{20}$/;
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const LIBRARY_FOLDERS = ["audio", "covers"] as const;
 
 async function folderBytes(folder: string): Promise<number> {
@@ -100,6 +101,24 @@ export class LocalTrackLibrary {
       }
       if (result.added.length > 0) await this.save(records);
       return result;
+    });
+  }
+
+  /** keeps a video frame as the cover of a file that came without artwork */
+  setCover(id: string, jpeg: Uint8Array): Promise<LocalTrackRecord | null> {
+    return this.serialized(async () => {
+      const isJpeg = jpeg[0] === 0xff && jpeg[1] === 0xd8;
+      if (!isJpeg || jpeg.byteLength > MAX_COVER_BYTES) return null;
+      const records = await this.load();
+      const record = records.find((entry) => entry.id === id);
+      if (!record || record.coverFile) return null;
+      const updated = { ...record, coverFile: `${id}.jpg` };
+      await fsp.mkdir(this.filePath("covers"), { recursive: true });
+      await fsp.writeFile(this.filePath("covers", updated.coverFile), jpeg);
+      await this.save(
+        records.map((entry) => (entry === record ? updated : entry)),
+      );
+      return updated;
     });
   }
 

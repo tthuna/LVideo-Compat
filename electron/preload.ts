@@ -203,6 +203,10 @@ export interface LinerElectronApi {
   localTracksList: () => Promise<LocalTrackRecord[]>;
   localTracksImport: (paths: string[]) => Promise<LocalImportResult>;
   localTracksPick: () => Promise<LocalImportResult | null>;
+  localTracksSetCover: (
+    id: string,
+    jpeg: Uint8Array,
+  ) => Promise<LocalTrackRecord | null>;
   localTracksRemove: (ids: string[]) => Promise<void>;
   localTracksRemoveAll: () => Promise<number>;
   localTracksUsage: () => Promise<LocalLibraryUsage>;
@@ -454,6 +458,8 @@ const api: LinerElectronApi = {
   localTracksImport: (paths) =>
     ipcRenderer.invoke("local-tracks:import", paths),
   localTracksPick: () => ipcRenderer.invoke("local-tracks:pick"),
+  localTracksSetCover: (id, jpeg) =>
+    ipcRenderer.invoke("local-tracks:set-cover", id, jpeg),
   localTracksRemove: (ids) => ipcRenderer.invoke("local-tracks:remove", ids),
   localTracksRemoveAll: () => ipcRenderer.invoke("local-tracks:remove-all"),
   localTracksUsage: () => ipcRenderer.invoke("local-tracks:usage"),

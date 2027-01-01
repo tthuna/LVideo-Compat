@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  captureVideoThumbnail,
   isLocalTrackId,
   localRecordToTrack,
   toLocalTrackId,
@@ -39,7 +40,25 @@ const withTracks = (records: LocalTrackRecord[]) => {
   return { records: sorted, tracks: sorted.map(localRecordToTrack) };
 };
 
+const mayHoldVideo = (mimeType: string) =>
+  mimeType.startsWith("video/") || mimeType === "audio/webm";
+
 export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => {
+  const addVideoCovers = async (records: LocalTrackRecord[]) => {
+    for (const { id, coverFile, mimeType } of records) {
+      if (coverFile || !mayHoldVideo(mimeType)) continue;
+      const jpeg = await captureVideoThumbnail(id);
+      const updated =
+        jpeg && (await window.linerElectron?.localTracksSetCover(id, jpeg));
+      if (!updated) continue;
+      set(
+        withTracks(
+          get().records.map((record) => (record.id === id ? updated : record)),
+        ),
+      );
+    }
+  };
+
   const runImport = async (
     request: () => Promise<LocalImportResult | null>,
   ): Promise<LocalImportResult | null> => {
@@ -48,6 +67,7 @@ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => {
       const result = await request();
       if (result && result.added.length > 0) {
         set(withTracks([...get().records, ...result.added]));
+        void addVideoCovers(result.added).catch(() => {});
       }
       return result;
     } finally {
@@ -72,6 +92,7 @@ export const useLocalLibraryStore = create<LocalLibraryState>((set, get) => {
       try {
         const records = await bridge.localTracksList();
         set({ ...withTracks(records), loadState: "ready" });
+        void addVideoCovers(records).catch(() => {});
       } catch {
         set({ loadState: "ready" });
       }

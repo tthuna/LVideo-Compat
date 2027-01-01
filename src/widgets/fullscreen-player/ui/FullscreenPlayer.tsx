@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { usePlayerStore } from "@/shared/playback/store/playerStore";
 import { cn } from "@/shared/lib";
 import { Notch } from "@/shared/ui";
+import { VideoBackdrop } from "@/features/player";
 import { FullscreenTopNotch } from "./FullscreenTopNotch";
 import { LyricsNotchStatus } from "./LyricsNotchStatus";
 import { FullscreenFrameGlass } from "./FullscreenFrameGlass";
@@ -95,7 +96,7 @@ export function FullscreenPlayer({
   return (
     <div
       data-theme="dark"
-      className="dark relative h-full w-full overflow-hidden bg-black text-white"
+      className="group/video-fullscreen dark relative h-full w-full overflow-hidden bg-black text-white"
     >
       <div className="absolute inset-0 overflow-hidden">
         <div
@@ -125,7 +126,9 @@ export function FullscreenPlayer({
         ) : null}
       </div>
 
-      <div className="absolute inset-0 z-[1] bg-black/40" />
+      <VideoBackdrop place="fullscreen" />
+
+      <div className="pointer-events-none absolute inset-0 z-[1] bg-black/40" />
 
       <FullscreenFrameGlass />
 

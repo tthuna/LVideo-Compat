@@ -4,9 +4,16 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { audioExtension, readLocalTrackTags } from "./metadata.js";
-import { LOCAL_AUDIO_EXTENSIONS, type LocalTrackRecord } from "./types.js";
+import {
+  LOCAL_AUDIO_EXTENSIONS,
+  LOCAL_VIDEO_EXTENSIONS,
+  type LocalTrackRecord,
+} from "./types.js";
 
-const SUPPORTED = new Set<string>(LOCAL_AUDIO_EXTENSIONS);
+const SUPPORTED = new Set<string>([
+  ...LOCAL_AUDIO_EXTENSIONS,
+  ...LOCAL_VIDEO_EXTENSIONS,
+]);
 
 async function hashFile(filePath: string): Promise<string> {
   const hash = crypto.createHash("sha1");

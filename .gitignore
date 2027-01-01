@@ -37,6 +37,7 @@ renderer.log
 .env.*
 !.env.example
 !.env.staging
+!.env.mod
 
 # typescript
 *.tsbuildinfo

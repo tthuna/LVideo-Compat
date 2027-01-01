@@ -11,3 +11,4 @@ export {
   type LocalLibraryUsage,
   type LocalTrackRecord,
 } from "./localTrack";
+export { captureVideoThumbnail } from "./videoThumbnail";
