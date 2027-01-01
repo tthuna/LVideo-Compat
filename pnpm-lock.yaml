@@ -30,8 +30,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@fontsource/rubik-broken-fax':
-        specifier: ^5.3.0
-        version: 5.3.0
+        specifier: ^6.0.0
+        version: 6.0.0
       '@mingcute/react':
         specifier: ^1.4.1
         version: 1.4.1(react@19.3.1)
@@ -417,8 +417,8 @@ packages:
   '@fontsource/libre-barcode-128-text@5.3.0':
     resolution: {integrity: sha512-QHATuG1O7twkXA1yZxcgeYjH9kf6d/0YLzVRBgRhGH4yXzkD131OI1SHlwWn+h58BR0sfGpYTfB0eGfPfLBh6A==}
 
-  '@fontsource/rubik-broken-fax@5.3.0':
-    resolution: {integrity: sha512-kEIN0x89Q/Or/G5LGOzWCiUX3iBd2elqOvY9UnTVNUj+GZITzUmhBU6kcGW4Pos5fI++a65wlezIbTDsQ+kuoQ==}
+  '@fontsource/rubik-broken-fax@6.0.0':
+    resolution: {integrity: sha512-tun1g7z36EdcsHXp0uROpnpW1qHsTVyJPi6cGkq/D43FWsiB3mZRd7gQgNmgD/jt35MT+KAz3/PQPasKz6/Cig==}
 
   '@iconify-json/akar-icons@1.2.7':
     resolution: {integrity: sha512-cw44dCnZgGhm6Tywxm0WALAnDB9AyGkDk7kiLMo2B/Ayt7duZu/uyrsqb55weWUN8Ge2sQAOl8MRtT6bFcLzPg==}
@@ -3138,7 +3138,7 @@ snapshots:
 
   '@fontsource/libre-barcode-128-text@5.3.0': {}
 
-  '@fontsource/rubik-broken-fax@5.3.0': {}
+  '@fontsource/rubik-broken-fax@6.0.0': {}
 
   '@iconify-json/akar-icons@1.2.7':
     dependencies:
